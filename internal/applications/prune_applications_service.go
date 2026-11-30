@@ -17,7 +17,7 @@ type applicationService interface {
 	ListApplications(applicationProject string) (*v1alpha1.ApplicationList, error)
 }
 
-// PruneOptions configures annotated-only pruning. The zero value reports every application.
+// PruneOptions configures annotated-only pruning
 type PruneOptions struct {
 	// AnnotatedOnly reports only applications with Octopus annotations, so Octopus prunes the rest.
 	AnnotatedOnly bool

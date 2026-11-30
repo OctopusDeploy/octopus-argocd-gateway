@@ -41,9 +41,6 @@ type Handler struct {
 	loggedMissingProjects sync.Map
 }
 
-// NewRunner starts the application event pipeline. When annotatedOnly is set, only applications carrying
-// argo.octopus.com/* annotations (directly or inherited from their cluster or AppProject) are sent to
-// Octopus, and the resync prune reports only those applications so Octopus drops the rest.
 func NewRunner(
 	logger *slog.Logger,
 	ctx context.Context,
@@ -199,11 +196,7 @@ func (h *Handler) ProcessMessage(eventMsg *v1alpha1.ApplicationWatchEvent) error
 
 	// Deletes are rare and cheap, so they're always forwarded to guarantee Octopus never keeps an
 	// application that Argo CD no longer has, regardless of its annotations.
-	//
 	// When a lookup above failed, inherited annotations are unknown and the application is skipped too.
-	// Sending it could add an application Octopus doesn't need, and retrying would multiply lookups across
-	// every unannotated application just when Argo CD is struggling. A skipped update to an application that
-	// inherits its annotations is picked up by its next event or the next resync.
 	if h.annotatedOnly && eventMsg.Type != watch.Deleted && !argocd.HasOctopusAnnotations(app.Annotations) {
 		h.metrics.IncApplicationEventsFiltered(eventMsg.Type)
 		logger.DebugContext(eventCtx, "Skipping application without Octopus annotations")
