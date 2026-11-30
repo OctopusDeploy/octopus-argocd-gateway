@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 
 	"github.com/OctopusDeploy/octopus-argocd-gateway/internal/applications"
@@ -37,8 +38,39 @@ type Handler struct {
 	metrics               metrics.Metrics
 	eventTimeout          time.Duration
 	annotatedOnly         bool
+	sentAnnotated         uidSet
 	loggedMissingClusters sync.Map
 	loggedMissingProjects sync.Map
+}
+
+// uidSet tracks applications Octopus currently holds as annotated, so losing the annotations can be turned
+// into a delete. It lives in memory only; after a restart the startup prune covers anything it forgot.
+// A plain map is used over sync.Map because it is about half the memory per entry.
+type uidSet struct {
+	mu   sync.Mutex
+	uids map[types.UID]struct{}
+}
+
+func (s *uidSet) add(uid types.UID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.uids == nil {
+		s.uids = make(map[types.UID]struct{})
+	}
+	s.uids[uid] = struct{}{}
+}
+
+func (s *uidSet) remove(uid types.UID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.uids, uid)
+}
+
+func (s *uidSet) contains(uid types.UID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.uids[uid]
+	return ok
 }
 
 // NewRunner starts the application event pipeline. When annotatedOnly is set, only applications carrying
@@ -200,19 +232,31 @@ func (h *Handler) ProcessMessage(eventMsg *v1alpha1.ApplicationWatchEvent) error
 		logger.Error("Failed to get project", slog.Any("error", err))
 	}
 
+	// May be swapped for a synthetic delete below. eventMsg itself is never rewritten, because the dispatcher
+	// retries with it and the retry must re-evaluate the original event.
+	sendEvent := eventMsg
+	uid := eventMsg.Application.UID
+
 	// Deletes are rare and cheap, so they're always forwarded to guarantee Octopus never keeps an
 	// application that Argo CD no longer has, regardless of its annotations.
 	if h.annotatedOnly &&
 		eventMsg.Type != watch.Deleted &&
 		!inheritedAnnotationsUnknown &&
 		!argocd.HasOctopusAnnotations(eventMsg.Application.Annotations) {
-		h.metrics.IncApplicationEventsFiltered(eventMsg.Type)
-		logger.DebugContext(eventCtx, "Skipping application without Octopus annotations")
-		return nil
+		if !h.sentAnnotated.contains(uid) {
+			h.metrics.IncApplicationEventsFiltered(eventMsg.Type)
+			logger.DebugContext(eventCtx, "Skipping application without Octopus annotations")
+			return nil
+		}
+
+		// Octopus holds this application from when it was annotated. Remove it now rather than leave it
+		// with stale scoping until the next resync prune.
+		logger.InfoContext(eventCtx, "Application no longer has Octopus annotations, sending a delete to Octopus Deploy")
+		sendEvent = &v1alpha1.ApplicationWatchEvent{Type: watch.Deleted, Application: eventMsg.Application}
 	}
 
 	logger.DebugContext(eventCtx, "Sending event to Octopus Deploy")
-	eventJson, err := json.Marshal(eventMsg)
+	eventJson, err := json.Marshal(sendEvent)
 	if err != nil {
 		logger.Error("Error marshalling application event to JSON", slog.Any("error", err))
 		return nil
@@ -226,13 +270,23 @@ func (h *Handler) ProcessMessage(eventMsg *v1alpha1.ApplicationWatchEvent) error
 	_, err = h.client.ApplicationEventUpdate(eventCtx, request)
 	h.metrics.ObserveApplicationEventSendDuration(time.Since(sendStart).Seconds())
 	if err != nil {
-		h.metrics.IncApplicationEventsSent(eventMsg.Type, "error")
+		h.metrics.IncApplicationEventsSent(sendEvent.Type, "error")
 		logger.Error("Error sending application event to Octopus Deploy", slog.Any("error", err))
 		// Return the error so the dispatcher retries with backoff rather than silently dropping the event.
 		return err
 	}
 
-	h.metrics.IncApplicationEventsSent(eventMsg.Type, "success")
+	// Only updated after a successful send so a failed delete is retried on the next attempt.
+	if h.annotatedOnly {
+		switch {
+		case sendEvent.Type == watch.Deleted:
+			h.sentAnnotated.remove(uid)
+		case argocd.HasOctopusAnnotations(sendEvent.Application.Annotations):
+			h.sentAnnotated.add(uid)
+		}
+	}
+
+	h.metrics.IncApplicationEventsSent(sendEvent.Type, "success")
 	logger.InfoContext(eventCtx, "Sent application event response")
 	return nil
 }

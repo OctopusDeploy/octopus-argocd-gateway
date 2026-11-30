@@ -2,12 +2,14 @@ package applicationevents
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
+	"github.com/stretchr/testify/assert"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc"
 	"k8s.io/apimachinery/pkg/watch"
@@ -741,4 +743,126 @@ func TestHandler_AnnotatedOnlyDisabled_SendsUnannotatedApplication(t *testing.T)
 	if err := handler.ProcessMessage(annotatedOnlyEvent(watch.Modified, nil)); err != nil {
 		t.Fatalf("ProcessMessage returned unexpected error: %v", err)
 	}
+}
+
+// sentEventTypes records the event type of each payload sent to Octopus. sendErrs, consumed in order, makes
+// the matching send fail.
+type sentEventTypes struct {
+	types    []watch.EventType
+	sendErrs []error
+}
+
+func newRecordingAnnotatedOnlyHandler(t *testing.T, sent *sentEventTypes) *Handler {
+	ctrl := gomock.NewController(t)
+	eventClient := mock.NewMockApplicationEventServiceClient(ctrl)
+	eventClient.EXPECT().
+		ApplicationEventUpdate(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(
+			_ context.Context,
+			req *pb.ApplicationEventUpdateRequest,
+			_ ...grpc.CallOption,
+		) (*pb.ApplicationEventUpdateResponse, error) {
+			if len(sent.sendErrs) > 0 {
+				err := sent.sendErrs[0]
+				sent.sendErrs = sent.sendErrs[1:]
+				if err != nil {
+					return nil, err
+				}
+			}
+			var evt v1alpha1.ApplicationWatchEvent
+			if err := json.Unmarshal([]byte(req.EventPayloadJson), &evt); err != nil {
+				t.Fatalf("failed to decode sent payload: %v", err)
+			}
+			sent.types = append(sent.types, evt.Type)
+			return &pb.ApplicationEventUpdateResponse{}, nil
+		}).
+		AnyTimes()
+
+	return &Handler{
+		logger:         testutilities.CreateTestLogger(),
+		ctx:            context.Background(),
+		client:         eventClient,
+		clusterService: unannotatedCluster(),
+		projectService: &mockProjectService{},
+		metrics:        &metrics.NoopMetrics{},
+		annotatedOnly:  true,
+	}
+}
+
+func annotatedEvent(eventType watch.EventType) *v1alpha1.ApplicationWatchEvent {
+	evt := annotatedOnlyEvent(eventType, map[string]string{argocd.OctopusAnnotationsPrefix + "project": "p"})
+	evt.Application.UID = "app-uid"
+	return evt
+}
+
+func unannotatedEvent(eventType watch.EventType) *v1alpha1.ApplicationWatchEvent {
+	evt := annotatedOnlyEvent(eventType, nil)
+	evt.Application.UID = "app-uid"
+	return evt
+}
+
+func processAll(t *testing.T, handler *Handler, events ...*v1alpha1.ApplicationWatchEvent) {
+	t.Helper()
+	for _, evt := range events {
+		if err := handler.ProcessMessage(evt); err != nil {
+			t.Fatalf("ProcessMessage returned unexpected error: %v", err)
+		}
+	}
+}
+
+func TestHandler_AnnotatedOnly_SendsDeleteWhenApplicationLosesAnnotations(t *testing.T) {
+	sent := &sentEventTypes{}
+	handler := newRecordingAnnotatedOnlyHandler(t, sent)
+
+	processAll(t, handler,
+		annotatedEvent(watch.Modified),
+		unannotatedEvent(watch.Modified),
+		// Octopus no longer holds the application, so further unannotated updates are filtered again.
+		unannotatedEvent(watch.Modified),
+	)
+
+	assert.Equal(t, []watch.EventType{watch.Modified, watch.Deleted}, sent.types)
+}
+
+func TestHandler_AnnotatedOnly_ResendsApplicationWhenAnnotationsReturn(t *testing.T) {
+	sent := &sentEventTypes{}
+	handler := newRecordingAnnotatedOnlyHandler(t, sent)
+
+	processAll(t, handler,
+		annotatedEvent(watch.Modified),
+		unannotatedEvent(watch.Modified),
+		annotatedEvent(watch.Modified),
+		unannotatedEvent(watch.Modified),
+	)
+
+	assert.Equal(t, []watch.EventType{watch.Modified, watch.Deleted, watch.Modified, watch.Deleted}, sent.types)
+}
+
+func TestHandler_AnnotatedOnly_RetriesDeleteAfterFailedSend(t *testing.T) {
+	sent := &sentEventTypes{sendErrs: []error{nil, errors.New("unavailable")}}
+	handler := newRecordingAnnotatedOnlyHandler(t, sent)
+
+	processAll(t, handler, annotatedEvent(watch.Modified))
+
+	// The dispatcher retries with the same event, so it must not have been rewritten in place.
+	evt := unannotatedEvent(watch.Modified)
+	assert.Error(t, handler.ProcessMessage(evt))
+	assert.Equal(t, watch.Modified, evt.Type)
+	processAll(t, handler, evt)
+
+	assert.Equal(t, []watch.EventType{watch.Modified, watch.Deleted}, sent.types)
+}
+
+func TestHandler_AnnotatedOnly_RealDeleteStopsTracking(t *testing.T) {
+	sent := &sentEventTypes{}
+	handler := newRecordingAnnotatedOnlyHandler(t, sent)
+
+	processAll(t, handler,
+		annotatedEvent(watch.Modified),
+		annotatedEvent(watch.Deleted),
+		unannotatedEvent(watch.Modified),
+	)
+
+	assert.Equal(t, []watch.EventType{watch.Modified, watch.Deleted}, sent.types)
+	assert.False(t, handler.sentAnnotated.contains("app-uid"))
 }
