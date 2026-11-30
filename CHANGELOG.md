@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.3.0](https://github.com/OctopusDeploy/octopus-argocd-gateway/compare/v2.2.2...v2.3.0) (2026-11-30)
+
+
+### Features
+
+* add option to only send Octopus-annotated applications ([#21](https://github.com/OctopusDeploy/octopus-argocd-gateway/issues/21)) ([49612c1](https://github.com/OctopusDeploy/octopus-argocd-gateway/commit/49612c1c5f530cb8a8fb1b10764090c0ca5adb90))
+
 ## [2.2.2](https://github.com/OctopusDeploy/octopus-argocd-gateway/compare/v2.2.1...v2.2.2) (2026-11-20)
 
 
