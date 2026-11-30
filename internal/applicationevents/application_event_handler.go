@@ -73,9 +73,7 @@ func (s *uidSet) contains(uid types.UID) bool {
 	return ok
 }
 
-// NewRunner starts the application event pipeline. When annotatedOnly is set, only applications carrying
-// argo.octopus.com/* annotations (directly or inherited from their cluster or AppProject) are sent to
-// Octopus, and the resync prune reports only those applications so Octopus drops the rest.
+// NewRunner starts the application event pipeline.
 func NewRunner(
 	logger *slog.Logger,
 	ctx context.Context,
