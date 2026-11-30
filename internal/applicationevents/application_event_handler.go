@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 
 	"github.com/OctopusDeploy/octopus-argocd-gateway/internal/applications"
@@ -38,42 +37,13 @@ type Handler struct {
 	metrics               metrics.Metrics
 	eventTimeout          time.Duration
 	annotatedOnly         bool
-	sentAnnotated         uidSet
 	loggedMissingClusters sync.Map
 	loggedMissingProjects sync.Map
 }
 
-// uidSet tracks applications Octopus currently holds as annotated, so losing the annotations can be turned
-// into a delete. It lives in memory only; after a restart the startup prune covers anything it forgot.
-// A plain map is used over sync.Map because it is about half the memory per entry.
-type uidSet struct {
-	mu   sync.Mutex
-	uids map[types.UID]struct{}
-}
-
-func (s *uidSet) add(uid types.UID) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.uids == nil {
-		s.uids = make(map[types.UID]struct{})
-	}
-	s.uids[uid] = struct{}{}
-}
-
-func (s *uidSet) remove(uid types.UID) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.uids, uid)
-}
-
-func (s *uidSet) contains(uid types.UID) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, ok := s.uids[uid]
-	return ok
-}
-
-// NewRunner starts the application event pipeline.
+// NewRunner starts the application event pipeline. When annotatedOnly is set, only applications carrying
+// argo.octopus.com/* annotations (directly or inherited from their cluster or AppProject) are sent to
+// Octopus, and the resync prune reports only those applications so Octopus drops the rest.
 func NewRunner(
 	logger *slog.Logger,
 	ctx context.Context,
@@ -112,7 +82,7 @@ func NewRunner(
 		ctx,
 		octopusClient,
 		argoClient,
-		annotatedOnly,
+		applications.PruneOptions{AnnotatedOnly: annotatedOnly, LookupTimeout: eventTimeout},
 	); err != nil {
 		logger.Error("Failed to create prune service; application resync disabled", slog.Any("error", err))
 	} else {
@@ -180,16 +150,15 @@ func (h *Handler) ProcessMessage(eventMsg *v1alpha1.ApplicationWatchEvent) error
 		slog.Any("eventType", eventMsg.Type),
 		slog.String("application", eventMsg.Application.QualifiedName()),
 	)
-	clusterId, clusterIdType := argocd.DestinationClusterId(eventMsg.Application.Spec.Destination)
-
-	// Set when a lookup fails for a reason other than not-found/permission-denied, meaning inherited
-	// annotations are unknown. The annotated-only filter fails open in that case rather than drop the event.
-	inheritedAnnotationsUnknown := false
+	// Annotations are injected into a copy: the dispatcher retries with eventMsg, and a retry must not see
+	// annotations inherited on an earlier attempt. InjectAnnotations builds a new map, so a shallow copy is enough.
+	app := eventMsg.Application
+	clusterId, clusterIdType := argocd.DestinationClusterId(app.Spec.Destination)
 
 	cluster, err := h.clusterService.GetCluster(eventCtx, clusterId, clusterIdType)
 	switch {
 	case err == nil:
-		eventMsg.Application = *argocd.InjectAnnotations(&eventMsg.Application, cluster.Annotations)
+		argocd.InjectAnnotations(&app, cluster.Annotations)
 	case errors.Is(err, argocd.ErrPermissionDenied):
 		fallthrough
 	case errors.Is(err, argocd.ErrNotFound):
@@ -207,15 +176,14 @@ func (h *Handler) ProcessMessage(eventMsg *v1alpha1.ApplicationWatchEvent) error
 			)
 		}
 	default:
-		inheritedAnnotationsUnknown = true
 		logger.Error("Failed to get cluster", slog.Any("error", err))
 	}
 
-	projectName := eventMsg.Application.Spec.GetProject()
+	projectName := app.Spec.GetProject()
 	appProject, err := h.projectService.GetProject(eventCtx, projectName)
 	switch {
 	case err == nil:
-		eventMsg.Application = *argocd.InjectAnnotations(&eventMsg.Application, appProject.Annotations)
+		argocd.InjectAnnotations(&app, appProject.Annotations)
 	case errors.Is(err, argocd.ErrPermissionDenied):
 		fallthrough
 	case errors.Is(err, argocd.ErrNotFound):
@@ -226,35 +194,23 @@ func (h *Handler) ProcessMessage(eventMsg *v1alpha1.ApplicationWatchEvent) error
 			)
 		}
 	default:
-		inheritedAnnotationsUnknown = true
 		logger.Error("Failed to get project", slog.Any("error", err))
 	}
 
-	// May be swapped for a synthetic delete below. eventMsg itself is never rewritten, because the dispatcher
-	// retries with it and the retry must re-evaluate the original event.
-	sendEvent := eventMsg
-	uid := eventMsg.Application.UID
-
 	// Deletes are rare and cheap, so they're always forwarded to guarantee Octopus never keeps an
 	// application that Argo CD no longer has, regardless of its annotations.
-	if h.annotatedOnly &&
-		eventMsg.Type != watch.Deleted &&
-		!inheritedAnnotationsUnknown &&
-		!argocd.HasOctopusAnnotations(eventMsg.Application.Annotations) {
-		if !h.sentAnnotated.contains(uid) {
-			h.metrics.IncApplicationEventsFiltered(eventMsg.Type)
-			logger.DebugContext(eventCtx, "Skipping application without Octopus annotations")
-			return nil
-		}
-
-		// Octopus holds this application from when it was annotated. Remove it now rather than leave it
-		// with stale scoping until the next resync prune.
-		logger.InfoContext(
-			eventCtx,
-			"Application no longer has Octopus annotations, sending a delete to Octopus Deploy",
-		)
-		sendEvent = &v1alpha1.ApplicationWatchEvent{Type: watch.Deleted, Application: eventMsg.Application}
+	//
+	// When a lookup above failed, inherited annotations are unknown and the application is skipped too.
+	// Sending it could add an application Octopus doesn't need, and retrying would multiply lookups across
+	// every unannotated application just when Argo CD is struggling. A skipped update to an application that
+	// inherits its annotations is picked up by its next event or the next resync.
+	if h.annotatedOnly && eventMsg.Type != watch.Deleted && !argocd.HasOctopusAnnotations(app.Annotations) {
+		h.metrics.IncApplicationEventsFiltered(eventMsg.Type)
+		logger.DebugContext(eventCtx, "Skipping application without Octopus annotations")
+		return nil
 	}
+
+	sendEvent := &v1alpha1.ApplicationWatchEvent{Type: eventMsg.Type, Application: app}
 
 	logger.DebugContext(eventCtx, "Sending event to Octopus Deploy")
 	eventJson, err := json.Marshal(sendEvent)
@@ -275,16 +231,6 @@ func (h *Handler) ProcessMessage(eventMsg *v1alpha1.ApplicationWatchEvent) error
 		logger.Error("Error sending application event to Octopus Deploy", slog.Any("error", err))
 		// Return the error so the dispatcher retries with backoff rather than silently dropping the event.
 		return err
-	}
-
-	// Only updated after a successful send so a failed delete is retried on the next attempt.
-	if h.annotatedOnly {
-		switch {
-		case sendEvent.Type == watch.Deleted:
-			h.sentAnnotated.remove(uid)
-		case argocd.HasOctopusAnnotations(sendEvent.Application.Annotations):
-			h.sentAnnotated.add(uid)
-		}
 	}
 
 	h.metrics.IncApplicationEventsSent(sendEvent.Type, "success")

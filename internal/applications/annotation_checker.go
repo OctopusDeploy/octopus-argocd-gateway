@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 
@@ -17,6 +18,9 @@ type clusterCacheKey struct {
 	idType  argocd.ClusterIdType
 }
 
+// defaultLookupTimeout matches the event handler's default per-event timeout.
+const defaultLookupTimeout = 30 * time.Second
+
 // annotationChecker decides whether an application has Octopus annotations of its own or inherited from its
 // destination cluster or AppProject. Results are cached because thousands of applications typically share a
 // handful of clusters and projects.
@@ -25,6 +29,7 @@ type annotationChecker struct {
 	logger         *slog.Logger
 	clusterService argocd.ClusterService
 	projectService argocd.ProjectService
+	lookupTimeout  time.Duration
 	clusters       map[clusterCacheKey]bool
 	projects       map[string]bool
 }
@@ -34,12 +39,17 @@ func newAnnotationChecker(
 	logger *slog.Logger,
 	clusterService argocd.ClusterService,
 	projectService argocd.ProjectService,
+	lookupTimeout time.Duration,
 ) *annotationChecker {
+	if lookupTimeout <= 0 {
+		lookupTimeout = defaultLookupTimeout
+	}
 	return &annotationChecker{
 		ctx:            ctx,
 		logger:         logger,
 		clusterService: clusterService,
 		projectService: projectService,
+		lookupTimeout:  lookupTimeout,
 		clusters:       map[clusterCacheKey]bool{},
 		projects:       map[string]bool{},
 	}
@@ -83,7 +93,10 @@ func (c *annotationChecker) clusterAnnotated(ctx context.Context, app *v1alpha1.
 		return annotated, nil
 	}
 
-	cluster, err := c.clusterService.GetCluster(ctx, id, idType)
+	// The gRPC client has no per-call deadline, so one hung lookup would otherwise stall every later prune.
+	lookupCtx, cancel := context.WithTimeout(ctx, c.lookupTimeout)
+	defer cancel()
+	cluster, err := c.clusterService.GetCluster(lookupCtx, id, idType)
 	if err != nil && !isMissing(err) {
 		return false, err
 	}
@@ -97,7 +110,9 @@ func (c *annotationChecker) projectAnnotated(ctx context.Context, name string) (
 		return annotated, nil
 	}
 
-	project, err := c.projectService.GetProject(ctx, name)
+	lookupCtx, cancel := context.WithTimeout(ctx, c.lookupTimeout)
+	defer cancel()
+	project, err := c.projectService.GetProject(lookupCtx, name)
 	if err != nil && !isMissing(err) {
 		return false, err
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	"github.com/stretchr/testify/assert"
@@ -78,7 +79,7 @@ func app(name, project, server string, annotations map[string]string) v1alpha1.A
 }
 
 func newTestChecker(clusters *fakeClusterService, projects *fakeProjectService) *annotationChecker {
-	return newAnnotationChecker(context.Background(), testutilities.CreateTestLogger(), clusters, projects)
+	return newAnnotationChecker(context.Background(), testutilities.CreateTestLogger(), clusters, projects, 0)
 }
 
 func TestAnnotationChecker_DetectsOwnAndInheritedAnnotations(t *testing.T) {
@@ -156,4 +157,28 @@ func TestGetApplicationUidsForProject_FiltersOnlyWhenCheckerProvided(t *testing.
 	require.NoError(t, err)
 	require.Len(t, filtered, 1)
 	assert.Equal(t, "annotated", filtered[0].Value)
+}
+
+// hangingClusterService never answers, like an Argo CD server that accepts the call but doesn't respond.
+type hangingClusterService struct{}
+
+func (hangingClusterService) GetCluster(
+	ctx context.Context,
+	_ string,
+	_ argocd.ClusterIdType,
+) (*v1alpha1.Cluster, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestAnnotationChecker_TimesOutHungLookupAndKeepsApplication(t *testing.T) {
+	checker := newAnnotationChecker(
+		context.Background(), testutilities.CreateTestLogger(), hangingClusterService{}, &fakeProjectService{},
+		50*time.Millisecond,
+	)
+	a := app("a", "p", "https://x", nil)
+
+	start := time.Now()
+	assert.True(t, checker.isAnnotated(&a))
+	assert.Less(t, time.Since(start), time.Second)
 }

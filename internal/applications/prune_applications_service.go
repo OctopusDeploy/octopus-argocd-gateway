@@ -3,6 +3,7 @@ package applications
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	"github.com/samber/lo"
@@ -16,6 +17,14 @@ type applicationService interface {
 	ListApplications(applicationProject string) (*v1alpha1.ApplicationList, error)
 }
 
+// PruneOptions configures annotated-only pruning. The zero value reports every application.
+type PruneOptions struct {
+	// AnnotatedOnly reports only applications with Octopus annotations, so Octopus prunes the rest.
+	AnnotatedOnly bool
+	// LookupTimeout bounds each cluster and project lookup made to check for inherited annotations.
+	LookupTimeout time.Duration
+}
+
 type PruneApplicationsService struct {
 	logger             *slog.Logger
 	ctx                context.Context
@@ -24,17 +33,15 @@ type PruneApplicationsService struct {
 	projectService     argocd.ProjectService
 	client             pb.PruneApplicationsServiceClient
 	argoClient         argocd.Client
-	annotatedOnly      bool
+	opts               PruneOptions
 }
 
-// NewPruneApplicationsService creates a service that tells Octopus which applications still exist. When
-// annotatedOnly is set, only applications with Octopus annotations are reported, so Octopus prunes the rest.
 func NewPruneApplicationsService(
 	logger *slog.Logger,
 	ctx context.Context,
 	octopusClient octopus.Client,
 	argoClient argocd.Client,
-	annotatedOnly bool,
+	opts PruneOptions,
 ) (*PruneApplicationsService, error) {
 	return &PruneApplicationsService{
 		logger:             logger,
@@ -44,7 +51,7 @@ func NewPruneApplicationsService(
 		projectService:     argoClient.Projects(),
 		client:             octopusClient.PruneApplications(),
 		argoClient:         argoClient,
-		annotatedOnly:      annotatedOnly,
+		opts:               opts,
 	}, nil
 }
 
@@ -53,8 +60,10 @@ func (s PruneApplicationsService) PruneApplications() (*pb.PruneApplicationsResp
 
 	// A fresh checker per pass so its lookup cache never serves annotations older than this prune.
 	var checker *annotationChecker
-	if s.annotatedOnly {
-		checker = newAnnotationChecker(s.ctx, s.logger, s.clusterService, s.projectService)
+	if s.opts.AnnotatedOnly {
+		checker = newAnnotationChecker(
+			s.ctx, s.logger, s.clusterService, s.projectService, s.opts.LookupTimeout,
+		)
 	}
 
 	projects := s.argoClient.AvailableProjects()
