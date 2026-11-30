@@ -107,6 +107,9 @@ gateway:
     # -- Number of seconds to buffer incoming ArgoCD application events before dispatching to Octopus Server. Received events for the same ArgoCD Application in a buffer window will result in only the latest event being dispatched. Deleted and Added events are never buffered. (0 to disabled)
     # @section -- Gateway
     bufferSeconds: 2
+    # -- Only send Argo CD Applications with `argo.octopus.com/*` annotations (on the Application, its destination cluster or its AppProject) to Octopus Server. Applications without them are pruned from Octopus Server. Use this when Octopus only needs a small subset of a large number of Applications.
+    # @section -- Gateway
+    annotatedApplicationsOnly: false
   # -- Values for configuring the service account used by the gateway pod
   # @section -- Gateway
   serviceAccount:

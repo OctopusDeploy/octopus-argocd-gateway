@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
+	"k8s.io/apimachinery/pkg/watch"
 
 	"github.com/OctopusDeploy/octopus-argocd-gateway/internal/applications"
 	"github.com/OctopusDeploy/octopus-argocd-gateway/internal/argocd"
@@ -35,6 +36,7 @@ type Handler struct {
 	projectService        argocd.ProjectService
 	metrics               metrics.Metrics
 	eventTimeout          time.Duration
+	annotatedOnly         bool
 	loggedMissingClusters sync.Map
 	loggedMissingProjects sync.Map
 }
@@ -47,6 +49,7 @@ func NewRunner(
 	m metrics.Metrics,
 	dispatcherCfg DispatcherConfig,
 	eventTimeout time.Duration,
+	annotatedOnly bool,
 	opts ...octopus.RunnerOption,
 ) octopus.Runner {
 	if eventTimeout <= 0 {
@@ -63,6 +66,7 @@ func NewRunner(
 		projectService: argoClient.Projects(),
 		metrics:        m,
 		eventTimeout:   eventTimeout,
+		annotatedOnly:  annotatedOnly,
 	}
 
 	dispatcher := NewDispatchingHandler(handler, logger, m, "application_events", dispatcherCfg)
@@ -75,6 +79,7 @@ func NewRunner(
 		ctx,
 		octopusClient,
 		argoClient,
+		applications.PruneOptions{AnnotatedOnly: annotatedOnly, LookupTimeout: eventTimeout},
 	); err != nil {
 		logger.Error("Failed to create prune service; application resync disabled", slog.Any("error", err))
 	} else {
@@ -142,19 +147,15 @@ func (h *Handler) ProcessMessage(eventMsg *v1alpha1.ApplicationWatchEvent) error
 		slog.Any("eventType", eventMsg.Type),
 		slog.String("application", eventMsg.Application.QualifiedName()),
 	)
-	applicationDestination := eventMsg.Application.Spec.Destination
-	clusterId := applicationDestination.Server
-	clusterIdType := argocd.ClusterIdServer
-
-	if applicationDestination.Name != "" {
-		clusterId = applicationDestination.Name
-		clusterIdType = argocd.ClusterIdName
-	}
+	// Annotations are injected into a copy: the dispatcher retries with eventMsg, and a retry must not see
+	// annotations inherited on an earlier attempt. InjectAnnotations builds a new map, so a shallow copy is enough.
+	app := eventMsg.Application
+	clusterId, clusterIdType := argocd.DestinationClusterId(app.Spec.Destination)
 
 	cluster, err := h.clusterService.GetCluster(eventCtx, clusterId, clusterIdType)
 	switch {
 	case err == nil:
-		eventMsg.Application = *argocd.InjectAnnotations(&eventMsg.Application, cluster.Annotations)
+		argocd.InjectAnnotations(&app, cluster.Annotations)
 	case errors.Is(err, argocd.ErrPermissionDenied):
 		fallthrough
 	case errors.Is(err, argocd.ErrNotFound):
@@ -175,11 +176,11 @@ func (h *Handler) ProcessMessage(eventMsg *v1alpha1.ApplicationWatchEvent) error
 		logger.Error("Failed to get cluster", slog.Any("error", err))
 	}
 
-	projectName := eventMsg.Application.Spec.GetProject()
+	projectName := app.Spec.GetProject()
 	appProject, err := h.projectService.GetProject(eventCtx, projectName)
 	switch {
 	case err == nil:
-		eventMsg.Application = *argocd.InjectAnnotations(&eventMsg.Application, appProject.Annotations)
+		argocd.InjectAnnotations(&app, appProject.Annotations)
 	case errors.Is(err, argocd.ErrPermissionDenied):
 		fallthrough
 	case errors.Is(err, argocd.ErrNotFound):
@@ -193,8 +194,19 @@ func (h *Handler) ProcessMessage(eventMsg *v1alpha1.ApplicationWatchEvent) error
 		logger.Error("Failed to get project", slog.Any("error", err))
 	}
 
+	// Deletes are rare and cheap, so they're always forwarded to guarantee Octopus never keeps an
+	// application that Argo CD no longer has, regardless of its annotations.
+	// When a lookup above failed, inherited annotations are unknown and the application is skipped too.
+	if h.annotatedOnly && eventMsg.Type != watch.Deleted && !argocd.HasOctopusAnnotations(app.Annotations) {
+		h.metrics.IncApplicationEventsFiltered(eventMsg.Type)
+		logger.DebugContext(eventCtx, "Skipping application without Octopus annotations")
+		return nil
+	}
+
+	sendEvent := &v1alpha1.ApplicationWatchEvent{Type: eventMsg.Type, Application: app}
+
 	logger.DebugContext(eventCtx, "Sending event to Octopus Deploy")
-	eventJson, err := json.Marshal(eventMsg)
+	eventJson, err := json.Marshal(sendEvent)
 	if err != nil {
 		logger.Error("Error marshalling application event to JSON", slog.Any("error", err))
 		return nil
@@ -208,13 +220,13 @@ func (h *Handler) ProcessMessage(eventMsg *v1alpha1.ApplicationWatchEvent) error
 	_, err = h.client.ApplicationEventUpdate(eventCtx, request)
 	h.metrics.ObserveApplicationEventSendDuration(time.Since(sendStart).Seconds())
 	if err != nil {
-		h.metrics.IncApplicationEventsSent(eventMsg.Type, "error")
+		h.metrics.IncApplicationEventsSent(sendEvent.Type, "error")
 		logger.Error("Error sending application event to Octopus Deploy", slog.Any("error", err))
 		// Return the error so the dispatcher retries with backoff rather than silently dropping the event.
 		return err
 	}
 
-	h.metrics.IncApplicationEventsSent(eventMsg.Type, "success")
+	h.metrics.IncApplicationEventsSent(sendEvent.Type, "success")
 	logger.InfoContext(eventCtx, "Sent application event response")
 	return nil
 }

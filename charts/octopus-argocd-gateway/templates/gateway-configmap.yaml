@@ -18,4 +18,5 @@ data:
     octopus-health-check-give-up-after: {{ .Values.gateway.octopus.healthCheck.giveUpAfter | quote }}
     gateway-certificate-path: {{ include "octopus-argocd-gateway.config.volumeMountPath" .}}
     application-event-buffer-seconds: {{ .Values.gateway.applicationEvents.bufferSeconds }}
+    annotated-applications-only: {{ .Values.gateway.applicationEvents.annotatedApplicationsOnly | default false }}
     debug: {{ .Values.gateway.debug | default false }}
