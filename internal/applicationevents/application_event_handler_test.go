@@ -2,6 +2,7 @@ package applicationevents
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc"
+	"k8s.io/apimachinery/pkg/watch"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -600,5 +602,143 @@ func TestHandler_ProcessMessage_LooksUpDefaultProjectWhenUnset(t *testing.T) {
 
 	if gotProjectName != v1alpha1.DefaultAppProjectName {
 		t.Errorf("expected project lookup for %q, got %q", v1alpha1.DefaultAppProjectName, gotProjectName)
+	}
+}
+
+func newAnnotatedOnlyHandler(
+	t *testing.T,
+	clusterService argocd.ClusterService,
+	projectService argocd.ProjectService,
+	expectedSends int,
+) *Handler {
+	ctrl := gomock.NewController(t)
+	eventClient := mock.NewMockApplicationEventServiceClient(ctrl)
+	eventClient.EXPECT().
+		ApplicationEventUpdate(gomock.Any(), gomock.Any()).
+		Return(&pb.ApplicationEventUpdateResponse{}, nil).
+		Times(expectedSends)
+
+	return &Handler{
+		logger:         testutilities.CreateTestLogger(),
+		ctx:            context.Background(),
+		client:         eventClient,
+		clusterService: clusterService,
+		projectService: projectService,
+		metrics:        &metrics.NoopMetrics{},
+		annotatedOnly:  true,
+	}
+}
+
+func unannotatedCluster() *mockClusterService {
+	return &mockClusterService{
+		getClusterFunc: func(_ context.Context, _ string, _ argocd.ClusterIdType) (*v1alpha1.Cluster, error) {
+			return &v1alpha1.Cluster{Name: "c", Server: "https://kubernetes.default.svc"}, nil
+		},
+	}
+}
+
+func annotatedOnlyEvent(eventType watch.EventType, annotations map[string]string) *v1alpha1.ApplicationWatchEvent {
+	return &v1alpha1.ApplicationWatchEvent{
+		Type: eventType,
+		Application: v1alpha1.Application{
+			ObjectMeta: metav1.ObjectMeta{Name: "app", Namespace: "argocd", Annotations: annotations},
+			Spec: v1alpha1.ApplicationSpec{
+				Project: "team-a",
+				Destination: v1alpha1.ApplicationDestination{
+					Server:    "https://kubernetes.default.svc",
+					Namespace: "default",
+				},
+			},
+		},
+	}
+}
+
+func TestHandler_AnnotatedOnly_SkipsUnannotatedApplication(t *testing.T) {
+	handler := newAnnotatedOnlyHandler(t, unannotatedCluster(), &mockProjectService{}, 0)
+
+	for _, eventType := range []watch.EventType{watch.Added, watch.Modified} {
+		if err := handler.ProcessMessage(annotatedOnlyEvent(eventType, nil)); err != nil {
+			t.Fatalf("ProcessMessage returned unexpected error: %v", err)
+		}
+	}
+}
+
+func TestHandler_AnnotatedOnly_IgnoresNonOctopusAnnotations(t *testing.T) {
+	handler := newAnnotatedOnlyHandler(t, unannotatedCluster(), &mockProjectService{}, 0)
+
+	event := annotatedOnlyEvent(watch.Modified, map[string]string{"unrelated.example.com/key": "value"})
+	if err := handler.ProcessMessage(event); err != nil {
+		t.Fatalf("ProcessMessage returned unexpected error: %v", err)
+	}
+}
+
+func TestHandler_AnnotatedOnly_SendsApplicationWithOwnAnnotations(t *testing.T) {
+	handler := newAnnotatedOnlyHandler(t, unannotatedCluster(), &mockProjectService{}, 1)
+
+	event := annotatedOnlyEvent(watch.Modified, map[string]string{argocd.OctopusAnnotationsPrefix + "project": "p"})
+	if err := handler.ProcessMessage(event); err != nil {
+		t.Fatalf("ProcessMessage returned unexpected error: %v", err)
+	}
+}
+
+func TestHandler_AnnotatedOnly_SendsApplicationWithClusterAnnotations(t *testing.T) {
+	clusterService := &mockClusterService{
+		getClusterFunc: func(_ context.Context, _ string, _ argocd.ClusterIdType) (*v1alpha1.Cluster, error) {
+			return &v1alpha1.Cluster{
+				Name:        "c",
+				Annotations: map[string]string{argocd.OctopusAnnotationsPrefix + "environment": "dev"},
+			}, nil
+		},
+	}
+	handler := newAnnotatedOnlyHandler(t, clusterService, &mockProjectService{}, 1)
+
+	if err := handler.ProcessMessage(annotatedOnlyEvent(watch.Modified, nil)); err != nil {
+		t.Fatalf("ProcessMessage returned unexpected error: %v", err)
+	}
+}
+
+func TestHandler_AnnotatedOnly_SendsApplicationWithProjectAnnotations(t *testing.T) {
+	projectService := &mockProjectService{
+		getProjectFunc: func(_ context.Context, name string) (*v1alpha1.AppProject, error) {
+			return &v1alpha1.AppProject{ObjectMeta: metav1.ObjectMeta{
+				Name:        name,
+				Annotations: map[string]string{argocd.OctopusAnnotationsPrefix + "project": "p"},
+			}}, nil
+		},
+	}
+	handler := newAnnotatedOnlyHandler(t, unannotatedCluster(), projectService, 1)
+
+	if err := handler.ProcessMessage(annotatedOnlyEvent(watch.Modified, nil)); err != nil {
+		t.Fatalf("ProcessMessage returned unexpected error: %v", err)
+	}
+}
+
+func TestHandler_AnnotatedOnly_AlwaysSendsDeletes(t *testing.T) {
+	handler := newAnnotatedOnlyHandler(t, unannotatedCluster(), &mockProjectService{}, 1)
+
+	if err := handler.ProcessMessage(annotatedOnlyEvent(watch.Deleted, nil)); err != nil {
+		t.Fatalf("ProcessMessage returned unexpected error: %v", err)
+	}
+}
+
+func TestHandler_AnnotatedOnly_SendsWhenLookupFailsUnexpectedly(t *testing.T) {
+	clusterService := &mockClusterService{
+		getClusterFunc: func(_ context.Context, _ string, _ argocd.ClusterIdType) (*v1alpha1.Cluster, error) {
+			return nil, errors.New("connection reset")
+		},
+	}
+	handler := newAnnotatedOnlyHandler(t, clusterService, &mockProjectService{}, 1)
+
+	if err := handler.ProcessMessage(annotatedOnlyEvent(watch.Modified, nil)); err != nil {
+		t.Fatalf("ProcessMessage returned unexpected error: %v", err)
+	}
+}
+
+func TestHandler_AnnotatedOnlyDisabled_SendsUnannotatedApplication(t *testing.T) {
+	handler := newAnnotatedOnlyHandler(t, unannotatedCluster(), &mockProjectService{}, 1)
+	handler.annotatedOnly = false
+
+	if err := handler.ProcessMessage(annotatedOnlyEvent(watch.Modified, nil)); err != nil {
+		t.Fatalf("ProcessMessage returned unexpected error: %v", err)
 	}
 }

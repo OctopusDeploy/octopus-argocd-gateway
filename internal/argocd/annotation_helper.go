@@ -18,3 +18,18 @@ func InjectAnnotations(application *v1alpha1.Application, annotations map[string
 	application.Annotations = lo.Assign(octopusAnnotations, application.Annotations)
 	return application
 }
+
+func HasOctopusAnnotations(annotations map[string]string) bool {
+	return lo.SomeBy(lo.Keys(annotations), func(key string) bool {
+		return strings.HasPrefix(key, OctopusAnnotationsPrefix)
+	})
+}
+
+// DestinationClusterId returns the identifier used to look up an application's destination cluster.
+// Argo CD gives Name precedence over Server when both are set.
+func DestinationClusterId(destination v1alpha1.ApplicationDestination) (string, ClusterIdType) {
+	if destination.Name != "" {
+		return destination.Name, ClusterIdName
+	}
+	return destination.Server, ClusterIdServer
+}

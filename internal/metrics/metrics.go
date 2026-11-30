@@ -23,6 +23,7 @@ type Metrics interface {
 	IncApplicationEventsByType(eventType watch.EventType)
 	IncApplicationEventsSent(eventType watch.EventType, result string)
 	ObserveApplicationEventSendDuration(seconds float64)
+	IncApplicationEventsFiltered(eventType watch.EventType)
 
 	// Application event dispatcher (concurrent processing)
 	SetDispatcherQueueDepth(handler string, depth int)
@@ -54,8 +55,9 @@ type PrometheusMetrics struct {
 	applicationEventsByType      *prometheus.CounterVec
 	applicationEventsSent        *prometheus.CounterVec
 	applicationEventSendDuration *prometheus.HistogramVec
+	applicationEventsFiltered    *prometheus.CounterVec
 
-	dispatcherQueueDepth     *prometheus.GaugeVec
+	dispatcherQueueDepth    *prometheus.GaugeVec
 	dispatcherEventsDropped  *prometheus.CounterVec
 	dispatcherTombstones     *prometheus.GaugeVec
 	dispatcherEventsBuffered *prometheus.CounterVec
@@ -126,6 +128,11 @@ func New() Metrics {
 			Buckets: prometheus.DefBuckets,
 		}, []string{}),
 
+		applicationEventsFiltered: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gateway_application_events_filtered_total",
+			Help: "Total number of application events not sent to Octopus Deploy because the application has no Octopus annotations.",
+		}, []string{"event_type"}),
+
 		dispatcherQueueDepth: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "gateway_dispatcher_queue_depth",
 			Help: "Current number of application keys waiting in the dispatcher workqueue.",
@@ -174,6 +181,7 @@ func New() Metrics {
 		m.applicationEventsByType,
 		m.applicationEventsSent,
 		m.applicationEventSendDuration,
+		m.applicationEventsFiltered,
 		m.dispatcherQueueDepth,
 		m.dispatcherEventsDropped,
 		m.dispatcherTombstones,
@@ -230,6 +238,10 @@ func (m *PrometheusMetrics) ObserveApplicationEventSendDuration(seconds float64)
 	m.applicationEventSendDuration.WithLabelValues().Observe(seconds)
 }
 
+func (m *PrometheusMetrics) IncApplicationEventsFiltered(eventType watch.EventType) {
+	m.applicationEventsFiltered.WithLabelValues(string(eventType)).Inc()
+}
+
 func (m *PrometheusMetrics) SetDispatcherQueueDepth(handler string, depth int) {
 	m.dispatcherQueueDepth.WithLabelValues(handler).Set(float64(depth))
 }
@@ -280,6 +292,7 @@ func (NoopMetrics) IncStreamRestarts(_ string)                           {}
 func (NoopMetrics) IncApplicationEventsByType(_ watch.EventType)         {}
 func (NoopMetrics) IncApplicationEventsSent(_ watch.EventType, _ string) {}
 func (NoopMetrics) ObserveApplicationEventSendDuration(_ float64)        {}
+func (NoopMetrics) IncApplicationEventsFiltered(_ watch.EventType)       {}
 func (NoopMetrics) SetDispatcherQueueDepth(_ string, _ int)              {}
 func (NoopMetrics) IncDispatcherEventsDropped(_, _ string)               {}
 func (NoopMetrics) SetDispatcherTombstones(_ string, _ int)              {}

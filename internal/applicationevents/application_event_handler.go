@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
+	"k8s.io/apimachinery/pkg/watch"
 
 	"github.com/OctopusDeploy/octopus-argocd-gateway/internal/applications"
 	"github.com/OctopusDeploy/octopus-argocd-gateway/internal/argocd"
@@ -35,10 +36,14 @@ type Handler struct {
 	projectService        argocd.ProjectService
 	metrics               metrics.Metrics
 	eventTimeout          time.Duration
+	annotatedOnly         bool
 	loggedMissingClusters sync.Map
 	loggedMissingProjects sync.Map
 }
 
+// NewRunner starts the application event pipeline. When annotatedOnly is set, only applications carrying
+// argo.octopus.com/* annotations (directly or inherited from their cluster or AppProject) are sent to
+// Octopus, and the resync prune reports only those applications so Octopus drops the rest.
 func NewRunner(
 	logger *slog.Logger,
 	ctx context.Context,
@@ -47,6 +52,7 @@ func NewRunner(
 	m metrics.Metrics,
 	dispatcherCfg DispatcherConfig,
 	eventTimeout time.Duration,
+	annotatedOnly bool,
 	opts ...octopus.RunnerOption,
 ) octopus.Runner {
 	if eventTimeout <= 0 {
@@ -63,6 +69,7 @@ func NewRunner(
 		projectService: argoClient.Projects(),
 		metrics:        m,
 		eventTimeout:   eventTimeout,
+		annotatedOnly:  annotatedOnly,
 	}
 
 	dispatcher := NewDispatchingHandler(handler, logger, m, "application_events", dispatcherCfg)
@@ -75,6 +82,7 @@ func NewRunner(
 		ctx,
 		octopusClient,
 		argoClient,
+		annotatedOnly,
 	); err != nil {
 		logger.Error("Failed to create prune service; application resync disabled", slog.Any("error", err))
 	} else {
@@ -142,14 +150,11 @@ func (h *Handler) ProcessMessage(eventMsg *v1alpha1.ApplicationWatchEvent) error
 		slog.Any("eventType", eventMsg.Type),
 		slog.String("application", eventMsg.Application.QualifiedName()),
 	)
-	applicationDestination := eventMsg.Application.Spec.Destination
-	clusterId := applicationDestination.Server
-	clusterIdType := argocd.ClusterIdServer
+	clusterId, clusterIdType := argocd.DestinationClusterId(eventMsg.Application.Spec.Destination)
 
-	if applicationDestination.Name != "" {
-		clusterId = applicationDestination.Name
-		clusterIdType = argocd.ClusterIdName
-	}
+	// Set when a lookup fails for a reason other than not-found/permission-denied, meaning inherited
+	// annotations are unknown. The annotated-only filter fails open in that case rather than drop the event.
+	inheritedAnnotationsUnknown := false
 
 	cluster, err := h.clusterService.GetCluster(eventCtx, clusterId, clusterIdType)
 	switch {
@@ -172,6 +177,7 @@ func (h *Handler) ProcessMessage(eventMsg *v1alpha1.ApplicationWatchEvent) error
 			)
 		}
 	default:
+		inheritedAnnotationsUnknown = true
 		logger.Error("Failed to get cluster", slog.Any("error", err))
 	}
 
@@ -190,7 +196,19 @@ func (h *Handler) ProcessMessage(eventMsg *v1alpha1.ApplicationWatchEvent) error
 			)
 		}
 	default:
+		inheritedAnnotationsUnknown = true
 		logger.Error("Failed to get project", slog.Any("error", err))
+	}
+
+	// Deletes are rare and cheap, so they're always forwarded to guarantee Octopus never keeps an
+	// application that Argo CD no longer has, regardless of its annotations.
+	if h.annotatedOnly &&
+		eventMsg.Type != watch.Deleted &&
+		!inheritedAnnotationsUnknown &&
+		!argocd.HasOctopusAnnotations(eventMsg.Application.Annotations) {
+		h.metrics.IncApplicationEventsFiltered(eventMsg.Type)
+		logger.DebugContext(eventCtx, "Skipping application without Octopus annotations")
+		return nil
 	}
 
 	logger.DebugContext(eventCtx, "Sending event to Octopus Deploy")

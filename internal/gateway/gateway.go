@@ -391,7 +391,15 @@ func (g *Gateway) SubscribeToApplicationEvents(ctx context.Context) {
 
 	eventTimeout := time.Duration(g.config.Gateway.ApplicationEventTimeoutSeconds) * time.Second
 	runner := applicationevents.NewRunner(
-		logger, ctx, g.octopusClient, g.argoClient, g.metrics, dispatcherCfg, eventTimeout, opts...,
+		logger,
+		ctx,
+		g.octopusClient,
+		g.argoClient,
+		g.metrics,
+		dispatcherCfg,
+		eventTimeout,
+		g.config.Gateway.AnnotatedApplicationsOnly,
+		opts...,
 	)
 	g.startSynchronizedRunner(runner)
 }
@@ -508,6 +516,7 @@ func (g *Gateway) PruneStaleApplications(ctx context.Context) error {
 		ctx,
 		g.octopusClient,
 		g.argoClient,
+		g.config.Gateway.AnnotatedApplicationsOnly,
 	)
 	if err != nil {
 		return err

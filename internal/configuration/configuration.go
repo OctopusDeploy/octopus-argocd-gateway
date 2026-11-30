@@ -99,6 +99,7 @@ type GatewayConfig struct {
 	ApplicationEventDrainTimeoutSeconds int    `mapstructure:"application-event-drain-timeout-seconds"`
 	ApplicationEventTimeoutSeconds      int    `mapstructure:"application-event-timeout-seconds"`
 	ApplicationEventBufferSeconds       int    `mapstructure:"application-event-buffer-seconds"`
+	AnnotatedApplicationsOnly           bool   `mapstructure:"annotated-applications-only"`
 }
 
 type Configuration struct {

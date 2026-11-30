@@ -145,5 +145,14 @@ octopus-argocd-gateway run --argocd-auth-token <token> --argocd-server-url <url>
 			"Deleted and Added events are never buffered. (0 disables buffering)",
 	)
 
+	c.ConfigManager.AddBoolFlag(
+		runCmd.Flags(),
+		"annotated-applications-only",
+		false,
+		"Only send ArgoCD applications with argo.octopus.com/* annotations (on the application, its destination "+
+			"cluster or its project) to Octopus Server. Applications without them are pruned from Octopus Server. "+
+			"Deleted events are always sent",
+	)
+
 	return runCmd
 }
