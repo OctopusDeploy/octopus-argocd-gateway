@@ -249,7 +249,10 @@ func (h *Handler) ProcessMessage(eventMsg *v1alpha1.ApplicationWatchEvent) error
 
 		// Octopus holds this application from when it was annotated. Remove it now rather than leave it
 		// with stale scoping until the next resync prune.
-		logger.InfoContext(eventCtx, "Application no longer has Octopus annotations, sending a delete to Octopus Deploy")
+		logger.InfoContext(
+			eventCtx,
+			"Application no longer has Octopus annotations, sending a delete to Octopus Deploy",
+		)
 		sendEvent = &v1alpha1.ApplicationWatchEvent{Type: watch.Deleted, Application: eventMsg.Application}
 	}
 

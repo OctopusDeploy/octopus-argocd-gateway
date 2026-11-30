@@ -57,7 +57,7 @@ type PrometheusMetrics struct {
 	applicationEventSendDuration *prometheus.HistogramVec
 	applicationEventsFiltered    *prometheus.CounterVec
 
-	dispatcherQueueDepth    *prometheus.GaugeVec
+	dispatcherQueueDepth     *prometheus.GaugeVec
 	dispatcherEventsDropped  *prometheus.CounterVec
 	dispatcherTombstones     *prometheus.GaugeVec
 	dispatcherEventsBuffered *prometheus.CounterVec
