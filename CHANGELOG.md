@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.3.1](https://github.com/OctopusDeploy/octopus-argocd-gateway/compare/v2.3.0...v2.3.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **deps:** upgrade argo-cd to v3.6.4 to clear scan findings ([#26](https://github.com/OctopusDeploy/octopus-argocd-gateway/issues/26)) ([432add0](https://github.com/OctopusDeploy/octopus-argocd-gateway/commit/432add05aa003a6609524041dfdf8a859697ae5c))
+
 ## [2.3.0](https://github.com/OctopusDeploy/octopus-argocd-gateway/compare/v2.2.2...v2.3.0) (2026-11-30)
 
 
