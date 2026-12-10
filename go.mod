@@ -3,7 +3,7 @@ module github.com/OctopusDeploy/octopus-argocd-gateway
 go 1.27.0
 
 require (
-	github.com/OctopusDeploy/go-octopusdeploy/v2 v2.122.0
+	github.com/OctopusDeploy/go-octopusdeploy/v2 v2.124.2
 	github.com/OctopusDeploy/octopus-grpc/go v0.6.0
 	github.com/argoproj/argo-cd/gitops-engine/v3 v3.6.4
 	github.com/argoproj/argo-cd/v3 v3.6.4
