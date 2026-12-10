@@ -6,9 +6,8 @@ import (
 	"time"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apiclient/application"
+	"github.com/argoproj/argo-cd/v3/pkg/apiclient/events"
 	"google.golang.org/protobuf/types/known/timestamppb"
-
-	v1 "k8s.io/api/core/v1"
 
 	"github.com/OctopusDeploy/octopus-argocd-gateway/internal/argocd"
 	"github.com/OctopusDeploy/octopus-argocd-gateway/internal/octopus"
@@ -17,7 +16,7 @@ import (
 )
 
 type applicationService interface {
-	GetResourceEvents(query *application.ApplicationResourceEventsQuery) (*v1.EventList, error)
+	GetResourceEvents(query *application.ApplicationResourceEventsQuery) (*events.EventList, error)
 }
 
 type Handler struct {
@@ -74,7 +73,7 @@ func (h *Handler) ProcessRequest(request *pb.GetResourceEventsRequest) (*pb.GetR
 	}, nil
 }
 
-func mapEvents(eventList *v1.EventList) []*pb.EventItem {
+func mapEvents(eventList *events.EventList) []*pb.EventItem {
 	eventItems := make([]*pb.EventItem, len(eventList.Items))
 	for i := 0; i < len(eventList.Items); i++ {
 		event := eventList.Items[i]

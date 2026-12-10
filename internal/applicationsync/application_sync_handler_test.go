@@ -21,7 +21,7 @@ func TestHandler_ProcessRequest_SuccessfulSync(t *testing.T) {
 		Spec: v1alpha1.ApplicationSpec{
 			SyncPolicy: &v1alpha1.SyncPolicy{
 				Automated: &v1alpha1.SyncPolicyAutomated{
-					Prune: true,
+					Prune: new(true),
 				},
 			},
 		},

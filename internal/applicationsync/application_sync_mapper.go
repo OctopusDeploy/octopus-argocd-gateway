@@ -15,7 +15,7 @@ func extractSyncOptions(app *v1alpha1.Application) *argocd.SyncOptions {
 	opts := &argocd.SyncOptions{}
 
 	if app.Spec.SyncPolicy.Automated != nil {
-		opts.Prune = app.Spec.SyncPolicy.Automated.Prune
+		opts.Prune = app.Spec.SyncPolicy.Automated.GetPrune()
 	}
 
 	return opts

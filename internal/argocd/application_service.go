@@ -5,10 +5,9 @@ import (
 	"log/slog"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apiclient/application"
+	"github.com/argoproj/argo-cd/v3/pkg/apiclient/events"
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	"google.golang.org/grpc"
-
-	v1 "k8s.io/api/core/v1"
 
 	"github.com/OctopusDeploy/octopus-argocd-gateway/internal/utilities"
 )
@@ -38,7 +37,7 @@ type ApplicationService interface {
 	GetResourceLiveManifest(
 		query *application.ApplicationResourceRequest,
 	) (*application.ApplicationResourceResponse, error)
-	GetResourceEvents(query *application.ApplicationResourceEventsQuery) (*v1.EventList, error)
+	GetResourceEvents(query *application.ApplicationResourceEventsQuery) (*events.EventList, error)
 	GetPodLogs(query *application.ApplicationPodLogsQuery) (application.ApplicationService_PodLogsClient, error)
 	SyncApplication(
 		applicationProject,
@@ -197,7 +196,7 @@ func (a *applicationServiceImpl) GetResourceLiveManifest(
 
 func (a *applicationServiceImpl) GetResourceEvents(
 	query *application.ApplicationResourceEventsQuery,
-) (*v1.EventList, error) {
+) (*events.EventList, error) {
 	a.logger.With(
 		slog.String("application", utilities.QualifiedName(*query.Name, *query.AppNamespace)),
 		slog.String("resource", *query.ResourceName),

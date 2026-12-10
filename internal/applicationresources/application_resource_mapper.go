@@ -3,8 +3,8 @@ package applicationresources
 import (
 	"fmt"
 
+	"github.com/argoproj/argo-cd/gitops-engine/v3/pkg/utils/kube"
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
-	"github.com/argoproj/gitops-engine/pkg/utils/kube"
 	"github.com/samber/lo"
 
 	pb "github.com/OctopusDeploy/octopus-argocd-gateway/internal/protos"

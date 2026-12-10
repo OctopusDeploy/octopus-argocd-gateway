@@ -123,7 +123,7 @@ func BuildApplication(seed uint64, resourceCount int, scope *ScopingPool) v1alph
 				Status:   v1alpha1.SyncStatusCodeSynced,
 				Revision: fmt.Sprintf("rev-%016x", seed),
 			},
-			Health: v1alpha1.HealthStatus{
+			Health: v1alpha1.AppHealthStatus{
 				Status: "Healthy",
 			},
 		},
