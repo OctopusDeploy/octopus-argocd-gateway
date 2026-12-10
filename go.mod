@@ -8,7 +8,7 @@ require (
 	github.com/argoproj/argo-cd/gitops-engine/v3 v3.6.4
 	github.com/argoproj/argo-cd/v3 v3.6.4
 	github.com/dave/jennifer v1.7.1
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/go-cmp v0.7.0
 	github.com/google/uuid v1.6.1-0.20241114170450-2d3c2a9cc518
 	github.com/prometheus/client_golang v1.24.1
