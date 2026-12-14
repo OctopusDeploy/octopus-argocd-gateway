@@ -7,6 +7,7 @@
       "changelog-path": "CHANGELOG.md",
       "bump-minor-pre-major": true,
       "release-type": "go",
+      "release-as": "2.3.2",
       "versioning": "default",
       "exclude-paths": [
         "charts/octopus-argocd-gateway"
