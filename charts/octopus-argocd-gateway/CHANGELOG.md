@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.7.0](https://github.com/OctopusDeploy/octopus-argocd-gateway/compare/octopus-argocd-gateway-chart-v2.6.0...octopus-argocd-gateway-chart-v2.7.0) (2026-12-14)
+
+
+### Features
+
+* **main:** release 2.3.1 ([#29](https://github.com/OctopusDeploy/octopus-argocd-gateway/issues/29)) ([bc5defe](https://github.com/OctopusDeploy/octopus-argocd-gateway/commit/bc5defea1854dec72b1ad58a726ad84e2bc0884e))
+
+
+### Bug Fixes
+
+* **deps:** ship golang.org/x/net v0.65.0 to clear CVE-2026-97044 and CVE-2026-97047 ([#34](https://github.com/OctopusDeploy/octopus-argocd-gateway/issues/34)) ([3a4c8c8](https://github.com/OctopusDeploy/octopus-argocd-gateway/commit/3a4c8c81549df02c9471cd6cefb9f4254b7e8f25))
+
 ## [2.6.0](https://github.com/OctopusDeploy/octopus-argocd-gateway/compare/octopus-argocd-gateway-chart-v2.5.0...octopus-argocd-gateway-chart-v2.6.0) (2026-11-30)
 
 
