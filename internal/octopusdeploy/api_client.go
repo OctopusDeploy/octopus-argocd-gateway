@@ -53,7 +53,6 @@ func getHttpClient() (*http.Client, error) {
 	tlsConfig := &tls.Config{
 		RootCAs: rootCertificates,
 	}
-	// Clone the default transport so registration honours HTTPS_PROXY and NO_PROXY.
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = tlsConfig
 	return &http.Client{Transport: transport}, nil
