@@ -33,7 +33,7 @@ jobs:
 
       - name: Set up Go
         if: github.event_name == 'release' || steps.changed-files-specific.outputs.any_changed == 'true'
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
