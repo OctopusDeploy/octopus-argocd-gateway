@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.3.2](https://github.com/OctopusDeploy/octopus-argocd-gateway/compare/v2.3.1...v2.3.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* honour HTTPS_PROXY and NO_PROXY when registering with Octopus ([#30](https://github.com/OctopusDeploy/octopus-argocd-gateway/issues/30)) ([0153f05](https://github.com/OctopusDeploy/octopus-argocd-gateway/commit/0153f058e2094c83f5662d30aa121d8d4b1ebefc))
+
 ## [2.3.1](https://github.com/OctopusDeploy/octopus-argocd-gateway/compare/v2.3.0...v2.3.1) (2026-12-10)
 
 
