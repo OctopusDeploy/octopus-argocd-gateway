@@ -58,8 +58,7 @@ func logConnectionConfiguration(logger *slog.Logger, config *configuration.Confi
 	)
 }
 
-// EnsureValidTlsConfiguration checks that Octopus and Argo CD are reachable
-// this method will only return errors if the connection to Octopus fails, to allow services that don't rely on Argo CD at all to continue to function
+// EnsureValidTlsConfiguration only returns an error when Octopus is unreachable, so services that don't rely on Argo CD still run
 func EnsureValidTlsConfiguration(
 	ctx context.Context,
 	log *slog.Logger,
