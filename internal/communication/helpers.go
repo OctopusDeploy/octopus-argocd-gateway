@@ -108,7 +108,13 @@ func ensureValidOctopusConnection(
 	config *configuration.Configuration,
 	conn *grpc.ClientConn,
 ) error {
-	log.Info("Validating connection to Octopus...")
+	if config.Gateway.OctopusGrpcTlsPlaintext {
+		log.Info("Validating connection to Octopus using a plain text connection...")
+	} else if config.Gateway.OctopusGrpcPinCertificate {
+		log.Info("Validating connection to Octopus using a TLS connection with a pinned certificate...")
+	} else {
+		log.Info("Validating connection to Octopus using a secure TLS connection...")
+	}
 
 	ctx, cancel := context.WithTimeout(ctx, connectionValidationDialTimeout)
 	defer cancel()
