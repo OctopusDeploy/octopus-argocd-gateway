@@ -58,7 +58,7 @@ func logConnectionConfiguration(logger *slog.Logger, config *configuration.Confi
 	)
 }
 
-// EnsureValidTlsConfiguration checks if the gRPC connection is valid by attempting to perform a TLS handshake
+// EnsureValidTlsConfiguration checks that Octopus and Argo CD are reachable
 // this method will only return errors if the connection to Octopus fails, to allow services that don't rely on Argo CD at all to continue to function
 func EnsureValidTlsConfiguration(
 	ctx context.Context,
