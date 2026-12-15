@@ -40,17 +40,19 @@ func TestEnsureValidOctopusConnection_SucceedsWhenOctopusIsServing(t *testing.T)
 	t.Cleanup(server.Stop)
 
 	config := octopusConfig(listener.Addr().String())
+	conn := newOctopusConnection(t, config)
 
-	err = ensureValidOctopusConnection(t.Context(), testutilities.CreateTestLogger(), config, newOctopusConnection(t, config))
+	err = ensureValidOctopusConnection(t.Context(), testutilities.CreateTestLogger(), config, conn)
 
 	require.NoError(t, err)
 }
 
 func TestEnsureValidOctopusConnection_FailsFastWithTheCause(t *testing.T) {
 	config := octopusConfig("127.0.0.1:1")
+	conn := newOctopusConnection(t, config)
 	start := time.Now()
 
-	err := ensureValidOctopusConnection(t.Context(), testutilities.CreateTestLogger(), config, newOctopusConnection(t, config))
+	err := ensureValidOctopusConnection(t.Context(), testutilities.CreateTestLogger(), config, conn)
 
 	require.Error(t, err)
 	assert.Less(t, time.Since(start), connectionValidationDialTimeout)
