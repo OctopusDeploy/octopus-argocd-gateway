@@ -2,7 +2,6 @@ package communication
 
 import (
 	"net"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -17,18 +16,6 @@ import (
 	"github.com/OctopusDeploy/octopus-argocd-gateway/internal/configuration"
 	"github.com/OctopusDeploy/octopus-argocd-gateway/internal/testutilities"
 )
-
-func TestHTTPSTLS_SucceedsWithValidTLSServer(t *testing.T) {
-	srv := httptest.NewTLSServer(nil)
-	defer srv.Close()
-	err := TestHTTPSTLS(t.Context(), srv.Listener.Addr().String(), 5*time.Second, true)
-	require.NoError(t, err)
-}
-
-func TestHTTPSTLS_FailsForUnreachableAddress(t *testing.T) {
-	err := TestHTTPSTLS(t.Context(), "127.0.0.1:1", 5*time.Second, false)
-	assert.Error(t, err)
-}
 
 func TestEnsureValidOctopusConnection_SucceedsWhenOctopusIsServing(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

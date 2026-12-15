@@ -55,7 +55,7 @@ func (h *Handler) ProcessRequest(request *pb.GetInfoRequest) (*pb.GetInfoRespons
 	)
 	argocd.LogValidationReport(h.logger, report)
 
-	argoCDVersionMsg, err := h.versionService.GetVersion()
+	argoCDVersionMsg, err := h.versionService.GetVersion(h.ctx)
 
 	canConnectToArgo := true
 	argoCdError := ""
