@@ -53,6 +53,7 @@ func getHttpClient() (*http.Client, error) {
 	tlsConfig := &tls.Config{
 		RootCAs: rootCertificates,
 	}
-	tr := &http.Transport{TLSClientConfig: tlsConfig}
-	return &http.Client{Transport: tr}, nil
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = tlsConfig
+	return &http.Client{Transport: transport}, nil
 }
