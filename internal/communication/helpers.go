@@ -118,7 +118,6 @@ func ensureValidOctopusConnection(
 	ctx, cancel := context.WithTimeout(ctx, connectionValidationDialTimeout)
 	defer cancel()
 
-	// The connection's service config sets waitForReady, which would turn every failure into a timeout
 	resp, err := grpc_health_v1.NewHealthClient(conn).Check(
 		ctx,
 		&grpc_health_v1.HealthCheckRequest{},
