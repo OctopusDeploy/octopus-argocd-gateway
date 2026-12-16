@@ -252,6 +252,7 @@ func (g *Gateway) startUpChecks() {
 		g.context,
 		g.logger,
 		g.config,
+		g.octopusClient.RawConnection(),
 	)
 	if err != nil {
 		*g.ErrorCh <- err

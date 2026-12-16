@@ -3,14 +3,12 @@ package communication
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"fmt"
 	"log/slog"
 	"net"
 	"strings"
 	"time"
 
-	"github.com/OctopusDeploy/octopus-grpc/go/pkg/certificate"
 	"github.com/OctopusDeploy/octopus-grpc/go/pkg/connection"
 	"go.uber.org/multierr"
 	"golang.org/x/net/proxy"
@@ -18,6 +16,7 @@ import (
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/health/grpc_health_v1"
 
 	certpool "github.com/OctopusDeploy/octopus-argocd-gateway/internal/certificate"
 	"github.com/OctopusDeploy/octopus-argocd-gateway/internal/configuration"
@@ -59,12 +58,16 @@ func logConnectionConfiguration(logger *slog.Logger, config *configuration.Confi
 	)
 }
 
-// EnsureValidTlsConfiguration checks if the gRPC connection is valid by attempting to perform a TLS handshake
-// this method will only return errors if the connection to Octopus fails, to allow services that don't rely on Argo CD at all to continue to function
-func EnsureValidTlsConfiguration(ctx context.Context, log *slog.Logger, config *configuration.Configuration) error {
+// EnsureValidTlsConfiguration only returns an error when Octopus is unreachable, so services that don't rely on Argo CD still run
+func EnsureValidTlsConfiguration(
+	ctx context.Context,
+	log *slog.Logger,
+	config *configuration.Configuration,
+	octopusConn *grpc.ClientConn,
+) error {
 	logConnectionConfiguration(log, config)
 	// Octopus
-	octopusError := ensureValidOctopusTlsConfiguration(ctx, log, config)
+	octopusError := ensureValidOctopusConnection(ctx, log, config, octopusConn)
 
 	// Argo
 	argoError := ensureValidArgoCdTlsConfiguration(ctx, log, config)
@@ -98,79 +101,38 @@ func EnsureValidTlsConfiguration(ctx context.Context, log *slog.Logger, config *
 	return nil
 }
 
-func ensureValidOctopusTlsConfiguration(
+func ensureValidOctopusConnection(
 	ctx context.Context,
 	log *slog.Logger,
 	config *configuration.Configuration,
+	conn *grpc.ClientConn,
 ) error {
-	sanitizedOctopusGrpcUrl := SanitizeGrpcUrl(config.Gateway.OctopusGrpcUrl)
-	octopusErrors := make([]error, 0)
-
-	if !config.Gateway.OctopusGrpcTlsPlaintext {
-		// IF certificate isn't pinned we should test both secure and insecure, only failing if both tests fail
-		if !config.Gateway.OctopusGrpcPinCertificate {
-			log.Info("Validating connection to Octopus using a secure TLS connection...")
-			err := TestSecureTLS(ctx, sanitizedOctopusGrpcUrl, connectionValidationDialTimeout)
-			if err != nil {
-				secureErr := fmt.Errorf(
-					"error validating connection to Octopus %s using a secure TLS connection: %w",
-					sanitizedOctopusGrpcUrl,
-					err,
-				)
-				log.Info(
-					"Failed validating connection using a secure TLS connection, attempting connection to Octopus using a TLS connection without certificate verification...",
-				)
-				err := TestInsecureTLS(
-					ctx,
-					sanitizedOctopusGrpcUrl,
-					connectionValidationDialTimeout,
-					true,
-					config.Gateway.OctopusGrpcThumbprint,
-				)
-				if err != nil {
-					insecureErr := fmt.Errorf(
-						"error validating connection to Octopus %s using a TLS connection without certificate verification: %w",
-						sanitizedOctopusGrpcUrl,
-						err,
-					)
-					octopusErrors = append(octopusErrors, secureErr)
-					octopusErrors = append(octopusErrors, insecureErr)
-				}
-			}
-		} else {
-			// if the cert is pinned we only need to validate insecure
-			log.Info("Validating connection to Octopus using a TLS connection without certificate verification...")
-			err := TestInsecureTLS(
-				ctx,
-				sanitizedOctopusGrpcUrl,
-				connectionValidationDialTimeout,
-				true,
-				config.Gateway.OctopusGrpcThumbprint,
-			)
-			if err != nil {
-				insecureErr := fmt.Errorf(
-					"error validating connection to Octopus %s using a TLS connection without certificate verification: %w",
-					sanitizedOctopusGrpcUrl,
-					err,
-				)
-				octopusErrors = append(octopusErrors, insecureErr)
-			}
-		}
-	} else {
+	if config.Gateway.OctopusGrpcTlsPlaintext {
 		log.Info("Validating connection to Octopus using a plain text connection...")
-		err := TestPlaintextTLS(ctx, sanitizedOctopusGrpcUrl, connectionValidationDialTimeout)
-		if err != nil {
-			plainTextErr := fmt.Errorf(
-				"error validating connection to Octopus %s using a connection without TLS: %w",
-				sanitizedOctopusGrpcUrl,
-				err,
-			)
-			octopusErrors = append(octopusErrors, plainTextErr)
-		}
+	} else if config.Gateway.OctopusGrpcPinCertificate {
+		log.Info("Validating connection to Octopus using a TLS connection with a pinned certificate...")
+	} else {
+		log.Info("Validating connection to Octopus using a secure TLS connection...")
 	}
 
-	if len(octopusErrors) > 0 {
-		return multierr.Combine(octopusErrors...)
+	ctx, cancel := context.WithTimeout(ctx, connectionValidationDialTimeout)
+	defer cancel()
+
+	resp, err := grpc_health_v1.NewHealthClient(conn).Check(
+		ctx,
+		&grpc_health_v1.HealthCheckRequest{},
+		grpc.WaitForReady(false),
+	)
+	if err == nil && resp.GetStatus() != grpc_health_v1.HealthCheckResponse_SERVING {
+		err = fmt.Errorf("octopus server reported %s", resp.GetStatus())
+	}
+
+	if err != nil {
+		return fmt.Errorf(
+			"error validating connection to Octopus %s: %w",
+			SanitizeGrpcUrl(config.Gateway.OctopusGrpcUrl),
+			err,
+		)
 	}
 
 	return nil
@@ -210,7 +172,7 @@ func ensureValidArgoCdTlsConfiguration(
 			err = TestHTTPSTLS(ctx, sanitizedArgoCDUrl, connectionValidationDialTimeout, true)
 		} else {
 			log.Info("Validating connection to Argo CD using a TLS connection without certificate verification...")
-			err = TestInsecureTLS(ctx, sanitizedArgoCDUrl, connectionValidationDialTimeout, false, "")
+			err = TestInsecureTLS(ctx, sanitizedArgoCDUrl, connectionValidationDialTimeout)
 		}
 		if err != nil {
 			insecureErr := fmt.Errorf(
@@ -287,8 +249,6 @@ func TestInsecureTLS(
 	parentCtx context.Context,
 	address string,
 	dialTime time.Duration,
-	isOctopusConnection bool,
-	expectedThumbprint string,
 ) error {
 	rootCerts, err := certpool.GetRootCertificatePool()
 	if err != nil {
@@ -297,22 +257,6 @@ func TestInsecureTLS(
 	tlsConfig := &tls.Config{
 		RootCAs:            rootCerts,
 		InsecureSkipVerify: true,
-	}
-
-	// For Octopus insecure connection validation we check the server's thumbprint against the configuration of the gateway as a fallback if standard TLS verification fails
-	// whereas for insecure Argo CD connections we don't validate the server cert at all
-	if isOctopusConnection {
-		// Slimmed down version of the certificate verification method used on the Octopus gRPC connection
-		tlsConfig.VerifyPeerCertificate = func(rawCerts [][]byte, verifiedChains [][]*x509.Certificate) error {
-			serverCert, err := x509.ParseCertificate(rawCerts[0])
-			if err != nil {
-				return err
-			}
-
-			result := certificate.VerifyServerCertificate(serverCert, expectedThumbprint)
-
-			return result
-		}
 	}
 
 	creds := credentials.NewTLS(tlsConfig)
