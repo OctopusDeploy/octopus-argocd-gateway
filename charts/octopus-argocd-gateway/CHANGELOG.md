@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.8.0](https://github.com/OctopusDeploy/octopus-argocd-gateway/compare/octopus-argocd-gateway-chart-v2.7.0...octopus-argocd-gateway-chart-v2.8.0) (2026-12-16)
+
+
+### Features
+
+* **main:** release 2.3.2 ([#42](https://github.com/OctopusDeploy/octopus-argocd-gateway/issues/42)) ([1a1a74e](https://github.com/OctopusDeploy/octopus-argocd-gateway/commit/1a1a74e7774e5ebc9e53fdcda89ab50831038380))
+
 ## [2.7.0](https://github.com/OctopusDeploy/octopus-argocd-gateway/compare/octopus-argocd-gateway-chart-v2.6.0...octopus-argocd-gateway-chart-v2.7.0) (2026-12-14)
 
 
