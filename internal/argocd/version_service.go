@@ -10,32 +10,29 @@ import (
 )
 
 type VersionService interface {
-	GetVersion() (*version.VersionMessage, error)
+	GetVersion(ctx context.Context) (*version.VersionMessage, error)
 }
 
 type versionServiceImpl struct {
 	logger   *slog.Logger
-	context  context.Context
 	grpcConn *grpc.ClientConn
 	client   version.VersionServiceClient
 }
 
 func newVersionService(
-	ctx context.Context,
 	logger *slog.Logger,
 	grpcConn *grpc.ClientConn,
 ) VersionService {
 	return &versionServiceImpl{
 		logger:   logger,
-		context:  ctx,
 		grpcConn: grpcConn,
 		client:   version.NewVersionServiceClient(grpcConn),
 	}
 }
 
-func (v *versionServiceImpl) GetVersion() (*version.VersionMessage, error) {
+func (v *versionServiceImpl) GetVersion(ctx context.Context) (*version.VersionMessage, error) {
 	v.logger.Debug("Get Argo CD version")
-	ctx := WithArgoProject(v.context, UnscopedProjectAuthToken)
+	ctx = WithArgoProject(ctx, UnscopedProjectAuthToken)
 
 	versionResponse, err := v.client.Version(ctx, &emptypb.Empty{})
 	if err != nil {

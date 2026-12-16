@@ -1,6 +1,7 @@
 package info
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -21,7 +22,7 @@ type mockVersionService struct {
 	getVersionFunc func() (*version.VersionMessage, error)
 }
 
-func (m *mockVersionService) GetVersion() (*version.VersionMessage, error) {
+func (m *mockVersionService) GetVersion(_ context.Context) (*version.VersionMessage, error) {
 	return m.getVersionFunc()
 }
 

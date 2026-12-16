@@ -242,7 +242,7 @@ func (c *client) Projects() ProjectService {
 
 func (c *client) Version() VersionService {
 	if c.versionService == nil {
-		c.versionService = newVersionService(c.ctx, c.logger, c.conn)
+		c.versionService = newVersionService(c.logger, c.conn)
 	}
 	return c.versionService
 }

@@ -2,23 +2,17 @@ package communication
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"log/slog"
-	"net"
 	"strings"
 	"time"
 
-	"github.com/OctopusDeploy/octopus-grpc/go/pkg/connection"
+	"github.com/argoproj/argo-cd/v3/pkg/apiclient/version"
 	"go.uber.org/multierr"
-	"golang.org/x/net/proxy"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/connectivity"
-	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/health/grpc_health_v1"
 
-	certpool "github.com/OctopusDeploy/octopus-argocd-gateway/internal/certificate"
 	"github.com/OctopusDeploy/octopus-argocd-gateway/internal/configuration"
 	"github.com/OctopusDeploy/octopus-argocd-gateway/internal/logger"
 )
@@ -64,13 +58,14 @@ func EnsureValidTlsConfiguration(
 	log *slog.Logger,
 	config *configuration.Configuration,
 	octopusConn *grpc.ClientConn,
+	versionService argoCdVersionService,
 ) error {
 	logConnectionConfiguration(log, config)
 	// Octopus
 	octopusError := ensureValidOctopusConnection(ctx, log, config, octopusConn)
 
 	// Argo
-	argoError := ensureValidArgoCdTlsConfiguration(ctx, log, config)
+	argoError := ensureValidArgoCdConnection(ctx, log, config, versionService)
 
 	if octopusError != nil {
 		logger.LogMultiError(
@@ -138,222 +133,43 @@ func ensureValidOctopusConnection(
 	return nil
 }
 
-func ensureValidArgoCdTlsConfiguration(
+type argoCdVersionService interface {
+	GetVersion(ctx context.Context) (*version.VersionMessage, error)
+}
+
+func ensureValidArgoCdConnection(
 	ctx context.Context,
 	log *slog.Logger,
 	config *configuration.Configuration,
+	versionService argoCdVersionService,
 ) error {
-	sanitizedArgoCDUrl := SanitizeGrpcUrl(config.Gateway.ArgoCdServerUrl)
-	argoCdErrors := make([]error, 0)
-
 	grpcWebMode := config.Gateway.ArgoCdGrpcWeb || config.Gateway.ArgoCdGrpcWebRootPath != ""
 
-	if !config.Gateway.ArgoCdServerTlsInsecure && !config.Gateway.ArgoCdServerTlsPlainText {
-		var err error
-		if grpcWebMode {
-			log.Info("Validating connection to Argo CD using HTTPS (gRPC-Web mode)...")
-			err = TestHTTPSTLS(ctx, sanitizedArgoCDUrl, connectionValidationDialTimeout, false)
-		} else {
-			log.Info("Validating connection to Argo CD using a secure TLS connection...")
-			err = TestSecureTLS(ctx, sanitizedArgoCDUrl, connectionValidationDialTimeout)
-		}
-		if err != nil {
-			secureErr := fmt.Errorf(
-				"error validating connection to Argo CD %s using a secure TLS connection: %w",
-				sanitizedArgoCDUrl,
-				err,
-			)
-			argoCdErrors = append(argoCdErrors, secureErr)
-		}
-	} else if config.Gateway.ArgoCdServerTlsInsecure && !config.Gateway.ArgoCdServerTlsPlainText {
-		var err error
-		if grpcWebMode {
-			log.Info("Validating connection to Argo CD using HTTPS without certificate verification (gRPC-Web mode)...")
-			err = TestHTTPSTLS(ctx, sanitizedArgoCDUrl, connectionValidationDialTimeout, true)
-		} else {
-			log.Info("Validating connection to Argo CD using a TLS connection without certificate verification...")
-			err = TestInsecureTLS(ctx, sanitizedArgoCDUrl, connectionValidationDialTimeout)
-		}
-		if err != nil {
-			insecureErr := fmt.Errorf(
-				"error validating connection to Argo CD %s using a TLS connection without certificate verification: %w",
-				sanitizedArgoCDUrl,
-				err,
-			)
-			argoCdErrors = append(argoCdErrors, insecureErr)
-		}
-	} else {
+	switch {
+	case config.Gateway.ArgoCdServerTlsPlainText:
 		log.Info("Validating connection to Argo CD using a plain text connection...")
-		err := TestPlaintextTLS(ctx, sanitizedArgoCDUrl, connectionValidationDialTimeout)
-		if err != nil {
-			plainTextErr := fmt.Errorf(
-				"error validating connection to Argo CD %s using a connection without TLS: %w",
-				sanitizedArgoCDUrl,
-				err,
-			)
-			argoCdErrors = append(argoCdErrors, plainTextErr)
-		}
+	case config.Gateway.ArgoCdServerTlsInsecure && grpcWebMode:
+		log.Info("Validating connection to Argo CD using HTTPS without certificate verification (gRPC-Web mode)...")
+	case config.Gateway.ArgoCdServerTlsInsecure:
+		log.Info("Validating connection to Argo CD using a TLS connection without certificate verification...")
+	case grpcWebMode:
+		log.Info("Validating connection to Argo CD using HTTPS (gRPC-Web mode)...")
+	default:
+		log.Info("Validating connection to Argo CD using a secure TLS connection...")
 	}
 
-	if len(argoCdErrors) > 0 {
-		return multierr.Combine(argoCdErrors...)
-	}
-
-	return nil
-}
-
-func TestHTTPSTLS(parentCtx context.Context, address string, dialTime time.Duration, insecureSkipVerify bool) error {
-	rootCerts, err := certpool.GetRootCertificatePool()
-	if err != nil {
-		return err
-	}
-	tlsConfig := &tls.Config{
-		RootCAs:            rootCerts,
-		InsecureSkipVerify: insecureSkipVerify, //nolint:gosec
-	}
-	ctx, cancel := context.WithTimeout(parentCtx, dialTime)
+	ctx, cancel := context.WithTimeout(ctx, connectionValidationDialTimeout)
 	defer cancel()
 
-	conn, err := (&tls.Dialer{NetDialer: &net.Dialer{}, Config: tlsConfig}).DialContext(ctx, "tcp", address)
-	if err != nil {
-		return err
-	}
-	return conn.Close()
-}
-
-func TestSecureTLS(parentCtx context.Context, address string, dialTime time.Duration) error {
-	rootCerts, err := certpool.GetRootCertificatePool()
-	if err != nil {
-		return err
-	}
-
-	tlsConfig := &tls.Config{
-		RootCAs: rootCerts,
-	}
-
-	creds := credentials.NewTLS(tlsConfig)
-
-	// Secure connection
-	ctx, cancel := context.WithTimeout(parentCtx, dialTime)
-	defer cancel()
-	conn, err := BlockingNewClient(ctx, "tcp", address, creds)
-	if err != nil {
-		return err
-	}
-
-	_ = conn.Close()
-	return nil
-}
-
-func TestInsecureTLS(
-	parentCtx context.Context,
-	address string,
-	dialTime time.Duration,
-) error {
-	rootCerts, err := certpool.GetRootCertificatePool()
-	if err != nil {
-		return err
-	}
-	tlsConfig := &tls.Config{
-		RootCAs:            rootCerts,
-		InsecureSkipVerify: true,
-	}
-
-	creds := credentials.NewTLS(tlsConfig)
-	ctx, cancel := context.WithTimeout(parentCtx, dialTime)
-	defer cancel()
-
-	conn, err := BlockingNewClient(ctx, "tcp", address, creds)
-	if err != nil {
-		return err
-	}
-
-	_ = conn.Close()
-	return nil
-}
-
-func TestPlaintextTLS(parentCtx context.Context, address string, dialTime time.Duration) error {
-	ctx, cancel := context.WithTimeout(parentCtx, dialTime)
-
-	defer cancel()
-	conn, err := BlockingNewClient(ctx, "tcp", address, nil)
-	if err != nil {
-		return err
-	}
-
-	_ = conn.Close()
-	return nil
-}
-
-// BlockingNewClient is a helper method to dial the given address, using optional TLS credentials,
-// and blocking until the returned connection is ready. If the given credentials are nil, the
-// connection will be insecure (plain-text).
-// Based on: https://github.com/argoproj/argo-cd/blob/b7f60b7f76dd7d526d0b9a336f4a27d4c76a4459/util/grpc/grpc.go#L38
-func BlockingNewClient(
-	ctx context.Context,
-	network, address string,
-	creds credentials.TransportCredentials,
-	opts ...grpc.DialOption,
-) (*grpc.ClientConn, error) {
-	proxyDialer := proxy.FromEnvironment()
-	// Add explicit timeout to the dial operation, since proxyDialer.Dial's internal timeout is longer than our connection validation timeout
-	type dialResult struct {
-		conn net.Conn
-		err  error
-	}
-
-	resultCh := make(chan dialResult, 1)
-	go func() {
-		conn, err := proxyDialer.Dial(network, address)
-		resultCh <- dialResult{conn: conn, err: err}
-	}()
-
-	var rawConn net.Conn
-	var err error
-
-	select {
-	case result := <-resultCh:
-		rawConn = result.conn
-		err = result.err
-	case <-ctx.Done():
-		return nil, fmt.Errorf(
-			"timed out while dialing, this could be due to misconfigured TLS or the target host is unavailable: %w",
-			ctx.Err(),
+	if _, err := versionService.GetVersion(ctx); err != nil {
+		return fmt.Errorf(
+			"error validating connection to Argo CD %s: %w",
+			SanitizeGrpcUrl(config.Gateway.ArgoCdServerUrl),
+			err,
 		)
 	}
 
-	if err != nil {
-		return nil, err
-	}
-
-	if creds != nil {
-		rawConn, _, err = creds.ClientHandshake(ctx, address, rawConn)
-		if err != nil {
-			return nil, err
-		}
-	}
-	customDialer := func(_ context.Context, _ string) (net.Conn, error) {
-		return rawConn, nil
-	}
-
-	opts = append(opts,
-		grpc.WithContextDialer(customDialer),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithKeepaliveParams(connection.KeepAliveParams()),
-	)
-
-	conn, err := grpc.NewClient("passthrough:"+address, opts...)
-	if err != nil {
-		return nil, err
-	}
-
-	conn.Connect()
-	if err := WaitForReady(ctx, conn); err != nil {
-		_ = conn.Close()
-		return nil, err
-	}
-
-	return conn, nil
+	return nil
 }
 
 func WaitForReady(ctx context.Context, conn *grpc.ClientConn) error {
