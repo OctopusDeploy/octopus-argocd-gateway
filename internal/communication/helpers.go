@@ -58,14 +58,14 @@ func EnsureValidTlsConfiguration(
 	log *slog.Logger,
 	config *configuration.Configuration,
 	octopusConn *grpc.ClientConn,
-	argoCdVersionService argoCdVersionService,
+	versionService argoCdVersionService,
 ) error {
 	logConnectionConfiguration(log, config)
 	// Octopus
 	octopusError := ensureValidOctopusConnection(ctx, log, config, octopusConn)
 
 	// Argo
-	argoError := ensureValidArgoCdConnection(ctx, log, config, argoCdVersionService)
+	argoError := ensureValidArgoCdConnection(ctx, log, config, versionService)
 
 	if octopusError != nil {
 		logger.LogMultiError(
