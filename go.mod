@@ -5,7 +5,7 @@ go 1.27.0
 require (
 	github.com/OctopusDeploy/go-octopusdeploy/v2 v2.124.2
 	github.com/OctopusDeploy/octopus-grpc/go v0.6.0
-	github.com/argoproj/argo-cd/gitops-engine/v3 v3.6.6
+	github.com/argoproj/argo-cd/gitops-engine/v3 v3.6.7
 	github.com/argoproj/argo-cd/v3 v3.6.6
 	github.com/dave/jennifer v1.7.1
 	github.com/golang-jwt/jwt/v5 v5.4.0
